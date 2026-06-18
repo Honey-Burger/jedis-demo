@@ -149,16 +149,16 @@ GitHub 地址：`https://github.com/lework/RedisDesktopManager-Windows`
 
 Redis是一个key-value的数据库，key一般是String类型，不过value的类型多种多样：
 
-|   类型    |          例子           |
-| :-------: | :---------------------: |
-|  String   |       hello world       |
-|   Hash    | {name: "Jack", age: 21} |
-|   List    |   [A -> B -> C -> C]    |
-|    Set    |        {A, B, C}        |
-| SortedSet |   {A: 1, B: 2, C: 3}    |
-|    GEO    |   {A: (120.3, 30.5)}    |
-|  BitMap   |   0110110101110101011   |
-| HyperLog  |   0110110101110101011   |
+|    类型     |           例子            |
+| :---------: | :-----------------------: |
+|  `String`   |       `hello world`       |
+|   `Hash`    | `{name: "Jack", age: 21}` |
+|   `List`    |   `[A -> B -> C -> C]`    |
+|    `Set`    |        `{A, B, C}`        |
+| `SortedSet` |   `{A: 1, B: 2, C: 3}`    |
+|    `GEO`    |   `{A: (120.3, 30.5)}`    |
+|  `BitMap`   |   `0110110101110101011`   |
+| `HyperLog`  |   `0110110101110101011`   |
 
 其中，String、Hash、List、Set、SortedSet基本类型
 
@@ -598,3 +598,75 @@ private Jedis jedis;
 ```
 
 可以发现，Jedis的用法就是将Redis命令直接移植过来，简单易学。
+
+
+
+### 3、Jedis的连接池
+
+Jedis本身是线程不安全的，因为不能在多线程里共同用一个Jedis对象，不然会出现数据错乱、命令乱序、连接卡死、直接报错。并且频繁的创建和连接会有性能损耗，因此更推荐使用Jedis连接池代替Jedis的直连方式。
+
+首先先创建文件`src/main/java/com/heima/jedis/util/JedisConnectionFactory.java`：
+
+```java
+package com.heima.jedis.util;
+
+import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.Jedis;
+
+public class JedisConnectionFactory {
+    private static final JedisPool jedisPool;//声明一个静态的全局唯一的JedisPool连接池对象，在类加载时通过静态代码块初始化，之后所有线程都共享这个连接池来获取 Redis 连接。
+
+    static{
+        //配置连接池
+        JedisPoolConfig poolConfig = new JedisPoolConfig();//创建连接池参数配置对象
+        poolConfig.setMaxTotal(8);//设置最大连接数
+        poolConfig.setMaxIdle(8);//设置最大空闲连接数
+        poolConfig.setMinIdle(0);//设置最小空闲连接数
+        poolConfig.setMaxWaitMillis(1000);//设置最大等待时间
+        //创建连接池对象
+        jedisPool = new JedisPool(poolConfig, "127.0.0.1", 6379, 1000, null);
+    }//参数分别是 连接池参数配置对象，ip，端口，超时时间，密码
+    /*
+    tatic 代码块的作用：
+	在类第一次被加载时执行，且只执行一次
+	用于初始化静态变量
+	确保全局只有一个连接池实例
+	*/
+    public static  Jedis getJedis(){
+        return jedisPool.getResource();//外部调用时，会分配一个连接
+    }
+}
+
+```
+
+在连接池配置完成后，再来到测试类，修改方法`setUp()`：
+
+```java
+@BeforeEach
+    void setUp(){
+        //1.建立连接
+        //jedis = new Jedis("127.0.0.1",6379);//直连方式
+        jedis = JedisConnectionFactory.getJedis();//从连接池获取连接
+        //设置密码
+        //jedis.auth();我的本地Redis没密码
+        //选择库
+        jedis.select(0);//切换到 0 号库
+    }
+```
+
+可以看到，在配置连接池之后，我们不用直连的方式了。而是调用连接池，从连接池获取连接。
+
+| 对比项            | 直接连接 `new Jedis(...)`  | 连接池 `jedisPool.getResource()` |
+| ----------------- | -------------------------- | -------------------------------- |
+| **连接方式**      | 每次新建 TCP 连接          | 预先创建一批连接，反复复用       |
+| **close () 含义** | 真正**断开连接**           | 只是**归还到连接池**，不断开     |
+| **性能**          | 差，频繁创建 / 销毁开销大  | 高，几乎无连接开销               |
+| **线程安全**      | 不安全，不能多线程共用     | 安全，线程各拿各的               |
+| **连接数量**      | 不可控，高并发会打崩 Redis | 可控制最大连接数，保护服务器     |
+| **适用场景**      | 测试、小脚本、简单 demo    | **生产项目、高并发、Web 系统**   |
+| **资源消耗**      | 高                         | 低                               |
+| **代码复杂度**    | 简单                       | 稍复杂（需配置池）               |
+
+
+

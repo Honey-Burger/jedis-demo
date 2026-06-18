@@ -1,5 +1,6 @@
 package com.heima.test;
 
+import com.heima.jedis.util.JedisConnectionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,8 @@ public class JedisTest {
     @BeforeEach
     void setUp(){
         //1.建立连接
-        jedis = new Jedis("127.0.0.1",6379);
+        //jedis = new Jedis("127.0.0.1",6379);
+        jedis = JedisConnectionFactory.getJedis();//从连接池获取连接
         //设置密码
         //jedis.auth();我的本地Redis没密码
         //选择库
